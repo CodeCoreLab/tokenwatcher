@@ -1,0 +1,64 @@
+TokenWatcher（Token 用量看板）
+Copyright (c) 2026 Ma Xin
+
+本产品包含由第三方开发的软件。以下为必须随分发保留的声明。
+
+================================================================
+1. 采集引擎与 Web 面板（本仓为派生封装）
+================================================================
+
+  组件：token-watcher
+  版本：1.9.8
+  许可：MIT License
+  版权：Copyright (c) 2026 TokenMeter contributors
+  上游：https://github.com/luwill/token-watcher
+
+  关系说明：本仓（CodeCoreLab/tokenwatcher）不实现采集逻辑，仅负责把上游
+  token-watcher 的 ESM 源码打补丁、esbuild 打包为 CJS、经 Node SEA 注入为单
+  可执行文件，并额外提供 Rust 托盘宿主、NSIS 安装包与 Windows 分发形态。
+  引擎源码的修改请向上游提交。
+
+  上游 MIT 许可全文：
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+    THE SOFTWARE.
+
+================================================================
+2. 构建产物内嵌的第三方资产
+================================================================
+
+  Apache ECharts（Web 面板图表库）
+    许可：Apache License 2.0
+    上游：https://github.com/apache/echarts
+    形态：构建期取 echarts.min.js 内嵌进可执行文件，不入库
+
+  Zstandard（dsh 会话日志多帧解压）
+    许可：BSD 3-Clause
+    上游：https://github.com/facebook/zstd
+    形态：构建期取 zstd.exe 内嵌进可执行文件，不入库
+
+================================================================
+3. 构建期依赖（不随产物分发）
+================================================================
+
+  esbuild        0.28.2          MIT      ESM → CJS 打包
+  postject       1.0.0-alpha.6   MIT      SEA blob 注入
+
+托盘宿主 tray/ 仅使用 Rust 标准库与手工 extern 的 Win32 声明，无第三方 crate。
+
+完整依赖清单见 THIRD-PARTY-NOTICES.md。

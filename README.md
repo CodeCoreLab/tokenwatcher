@@ -17,10 +17,10 @@
 | 文件 | 作用 | 日常用哪个 |
 |---|---|---|
 | `TokenWatcherTray.exe` | 托盘宿主：**无窗口**后台拉起服务、托盘图标、开机自启开关 | ✅ 双击这个 |
-| `TokenWatcher.exe` | 主程序（13 个数据源的采集引擎 + Web 面板服务） | 由托盘拉起；也可当命令行工具 |
+| `TokenWatcher.exe` | 主程序（16 个数据源槽位的采集引擎 + Web 面板服务） | 由托盘拉起；也可当命令行工具 |
 | `TokenWatcher.ini` | 配置文件：端口 / 是否自动开面板 / 是否开机自启 | 想改行为时编辑它 |
 
-- 引擎：`token-watcher` v1.5.1（MIT，上游 <https://github.com/luwill/token-watcher>）
+- 引擎：`token-watcher` v1.9.8（MIT，上游 <https://github.com/luwill/token-watcher>）
 - 打包方式：Node 22 SEA 单可执行文件（内嵌 Web 面板、ECharts、zstd）+ Rust 托盘宿主
 - 面板地址：<http://127.0.0.1:8788/>
 
@@ -109,7 +109,7 @@ TokenWatcher.exe today --json             :: 机器可读
 TokenWatcher.exe sessions --day 2026-10-26
 TokenWatcher.exe sessions --from 2026-10-01 --to 2026-10-31 --csv --out s.csv
 TokenWatcher.exe wrapped --year 2026      :: 年度报告
-TokenWatcher.exe doctor                   :: 环境与 13 个数据源体检
+TokenWatcher.exe doctor                   :: 环境与 16 个数据源体检
 TokenWatcher.exe scan                     :: 只扫描一次，不起服务
 TokenWatcher.exe serve --port 8788 --no-open
 ```

@@ -193,13 +193,25 @@ patch('src/config.js', [
 ]);
 
 // 2.2 dsh collector：优先用内嵌释放出来的 zstd
-patch('src/collectors/dsh.js', [
-  [
-    `const ZSTD_BINS = ['zstd', '/opt/homebrew/bin/zstd', '/usr/local/bin/zstd', '/usr/bin/zstd'];`,
-    `const ZSTD_BINS = [process.env.TW_ZSTD_BIN, 'zstd', '/opt/homebrew/bin/zstd', '/usr/local/bin/zstd', '/usr/bin/zstd'].filter(Boolean);`,
-    'ZSTD_BINS',
-  ],
-]);
+// 1.9.x：zstd 逻辑迁到 src/zstd.js（dsh 收集器只 import decompressZstd）
+const zstdFile = join(BUILD, 'src/zstd.js');
+if (existsSync(zstdFile)) {
+  patch('src/zstd.js', [
+    [
+      `const ZSTD_BINS = ['zstd', '/opt/homebrew/bin/zstd', '/usr/local/bin/zstd', '/usr/bin/zstd'];`,
+      `const ZSTD_BINS = [process.env.TW_ZSTD_BIN, 'zstd', '/opt/homebrew/bin/zstd', '/usr/local/bin/zstd', '/usr/bin/zstd'].filter(Boolean);`,
+      'ZSTD_BINS',
+    ],
+  ]);
+} else {
+  patch('src/collectors/dsh.js', [
+    [
+      `const ZSTD_BINS = ['zstd', '/opt/homebrew/bin/zstd', '/usr/local/bin/zstd', '/usr/bin/zstd'];`,
+      `const ZSTD_BINS = [process.env.TW_ZSTD_BIN, 'zstd', '/opt/homebrew/bin/zstd', '/usr/local/bin/zstd', '/usr/bin/zstd'].filter(Boolean);`,
+      'ZSTD_BINS',
+    ],
+  ]);
+}
 
 // 2.3 macOS 菜单栏/自启：import.meta.dirname 失效，改由 execPath 推导
 patch('src/agent.js', [

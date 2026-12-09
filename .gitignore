@@ -19,3 +19,9 @@ TokenWatcher.ini
 *.bak
 .DS_Store
 Thumbs.db
+
+# 打包临时目录（.pack 含 zip 与解压校验副本）
+.pack/
+
+# CHANGELOG 备份（唯一真相源在 xmtool-versioning/changelogs/）
+CHANGELOG.md.backup

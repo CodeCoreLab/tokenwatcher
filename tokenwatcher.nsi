@@ -16,7 +16,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APP_NAME      "TokenWatcher"
-!define APP_VERSION   "1.5.1"
+!define APP_VERSION   "1.5.2"
 !define APP_PUBLISHER "内部工具（引擎 luwill/token-watcher, MIT）"
 !define UNINST_KEY    "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
 !define RUN_KEY       "Software\Microsoft\Windows\CurrentVersion\Run"
