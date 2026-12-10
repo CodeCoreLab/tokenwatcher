@@ -197,14 +197,19 @@ patch('src/config.js', [
   ],
 ]);
 
-// 2.2 dsh collector：优先用内嵌释放出来的 zstd
-patch('src/collectors/dsh.js', [
-  [
-    `const ZSTD_BINS = ['zstd', '/opt/homebrew/bin/zstd', '/usr/local/bin/zstd', '/usr/bin/zstd'];`,
-    `const ZSTD_BINS = [process.env.TW_ZSTD_BIN, 'zstd', '/opt/homebrew/bin/zstd', '/usr/local/bin/zstd', '/usr/bin/zstd'].filter(Boolean);`,
-    'ZSTD_BINS',
-  ],
-]);
+// 2.2 zstd 查找路径：优先用内嵌释放出来的 zstd
+//
+// 上游 v1.9.8 把 ZSTD_BINS 从 collectors/dsh.js 挪到了 src/zstd.js，
+// 老锚点（dsh.js）已失效。这里对两处都尝试，命中任一即可 —— 既兼容 v1.9.8
+// 及以后（zstd.js），也兼容更早把常量放在 dsh.js 里的版本。
+{
+  const zstdOld = `const ZSTD_BINS = ['zstd', '/opt/homebrew/bin/zstd', '/usr/local/bin/zstd', '/usr/bin/zstd'];`;
+  const zstdNew = `const ZSTD_BINS = [process.env.TW_ZSTD_BIN, 'zstd', '/opt/homebrew/bin/zstd', '/usr/local/bin/zstd', '/usr/bin/zstd'].filter(Boolean);`;
+  const zstdTargets = ['src/zstd.js', 'src/collectors/dsh.js'];
+  const hit = zstdTargets.find((f) => readFileSync(join(BUILD, f), 'utf8').includes(zstdOld));
+  if (!hit) throw new Error(`[patch] 锚点缺失 → ZSTD_BINS（已查 ${zstdTargets.join(' / ')}）`);
+  patch(hit, [[zstdOld, zstdNew, 'ZSTD_BINS']]);
+}
 
 // 2.3 macOS 菜单栏/自启：import.meta.dirname 失效，改由 execPath 推导
 patch('src/agent.js', [
@@ -214,9 +219,246 @@ patch('src/bar.js', [
   [`join(import.meta.dirname, '..', 'bin', 'token-watcher.app')`, `join(process.execPath, '..', 'token-watcher.app')`, 'bar appPath'],
 ]);
 
+// 2.3b MiniMax Code（mcode）采集器 —— 本仓增强，上游 v1.9.8 无此源
+//
+// mcode 是 MiniMax Agent 桌面端（Electron），opencode 风格的会话存储：
+//   <ws>/.minimax/v2/sessions/YYYY/MM/DD/<HH-MM-SS-mmm-session_xxx>/messages.jsonl
+// 数据根**不在 HOME**，而在启动时的工作区，故用多候选根 + TOKENTRACKER_MINIMAX_HOMES
+// （与 TokenTracker 共用同一环境变量，避免两套约定）。
+//
+// 做法：collector 作为独立文件拷进来（不 patch 上游 collector），config/scanner/theme
+// 用锚点插入。任一处锚点失配即整体报错退出 —— 宁可构建失败，不要静默漏采。
+copyFileSync(join(ROOT, 'patches', 'minimax.js'), join(BUILD, 'src/collectors/minimax.js'));
+log('  ✓ src/collectors/minimax.js（本仓新增）');
+
+// config.js: import 补 path 工具 + 数据根解析函数
+patch('src/config.js', [
+  [
+    `import { join } from 'node:path';`,
+    `import { join, normalize, isAbsolute, delimiter } from 'node:path';`,
+    'config path imports',
+  ],
+  [
+    `export const HOME = homedir();`,
+    `export const HOME = homedir();
+
+/**
+ * MiniMax Code 的数据根候选列表。
+ *
+ * 与 WorkBuddy 不同，mcode 把会话写在**启动时的工作区**下（\`<ws>/.minimax\`），
+ * 而不是 HOME。\`~/.minimax\` 经常只是残骸（v2/sessions 不存在、sqlite 全是空表），
+ * 真数据在 workspace 里。故给出「HOME + 常见工作区」多候选，不存在的根枚举时自然跳过。
+ *
+ * 额外根：TOKENTRACKER_MINIMAX_HOMES（与 TokenTracker 共用，path.delimiter 分隔）。
+ * 归一化后再去重（Windows 上 \`C://a//b\` 与 \`C:/a/b\` 是同一个根）。
+ */
+function minimaxRoots(home) {
+  const roots = [];
+  const seen = new Set();
+  const push = (raw) => {
+    if (typeof raw !== 'string' || !raw.trim()) return;
+    let p = raw.trim().replace(/^~(?=$|[\\/])/, home);
+    p = p.replace(/\$\{?(\w+)\}?/g, (m, k) => process.env[k] ?? m);
+    if (!p) return;
+    p = normalize(p);
+    if (!isAbsolute(p)) return;
+    const key = process.platform === 'win32' ? p.toLowerCase() : p;
+    if (seen.has(key)) return;
+    seen.add(key);
+    roots.push(join(p, 'v2', 'sessions'));
+  };
+  const fromEnv = process.env.TOKENTRACKER_MINIMAX_HOMES;
+  if (fromEnv) for (const part of fromEnv.split(delimiter)) push(part);
+  push(join(home, '.minimax'));
+  push(join(home, 'MiniMax-workspace', '.minimax'));
+  return roots;
+}`,
+    'minimaxRoots',
+  ],
+  [
+    `    watchRecursive: false, // ~/.hermes 顶层含 venv/缓存等数 GB 内容，只监听直接子项（-wal 在内）
+  },
+];`,
+    `    watchRecursive: false, // ~/.hermes 顶层含 venv/缓存等数 GB 内容，只监听直接子项（-wal 在内）
+  },
+  {
+    tool: 'minimax-code',
+    label: 'MiniMax Code',
+    // 每行 { message_id, turn_id, message: { role, model, usage:{input,output,cacheRead,
+    // cacheWrite,totalTokens}, timestamp } }，实测 totalTokens == 四项之和 2124/2124。
+    roots: minimaxRoots(HOME),
+    kind: 'jsonl',
+    collector: 'minimax',
+    version: 1,
+    // 会话目录里还有 llm-call.json 与工具输出的 *.readable.v1.jsonl / *.txt，
+    // 全量 *.jsonl 会把工具输出当会话解析 —— 只认 messages.jsonl
+    match: (name) => name === 'messages.jsonl',
+    subscription: false,
+  },
+];`,
+    'SOURCES minimax-code',
+  ],
+]);
+
+// scanner.js: 注册 collector
+patch('src/scanner.js', [
+  [
+    `import { collectHermesDb } from './collectors/hermes.js';`,
+    `import { collectHermesDb } from './collectors/hermes.js';
+import { collectMinimaxFile } from './collectors/minimax.js';`,
+    'scanner import',
+  ],
+  [
+    `  hermes: collectHermesDb,`,
+    `  minimax: async (store, args) => ({ ...(await collectMinimaxFile(store, args)), state: { _v: args.version } }), // 快照式：按 message_id 去重，无跨轮状态
+  hermes: collectHermesDb,`,
+    'COLLECTORS minimax',
+  ],
+]);
+
+// theme.js: 品牌色与标签（面板上不能出现无色无名的堆叠段）
+patch('web/lib/theme.js', [
+  [
+    `  'hermes': '#d946ef',`,
+    `  'hermes': '#d946ef',
+  // minimax-code(#d90429 深红)：MiniMax 品牌红系。对加入后全集 17 色复算 CIEDE2000
+  // （含 protan/deutan 模拟）：正常视觉最差配对仍是 cursor/zcode ΔE 8.88（未拉低）；
+  // 色盲最差配对仍是既有 doubao/hermes（protan 1.47，非本色引入）。
+  // 本色最近邻 claude-code ΔE 19.17（色盲 7.15），辨识度余量充足。
+  'minimax-code': '#d90429',`,
+    'TOOL_COLORS minimax',
+  ],
+  [
+    `  'hermes': 'Hermes',`,
+    `  'hermes': 'Hermes',
+  'minimax-code': 'MiniMax Code',`,
+    'TOOL_LABEL minimax',
+  ],
+]);
+
+// 2.3b2 补齐 TokenTracker 独有的三个渠道：trae / omp / codebuddy
+//
+// 背景：TW 与 TT 的渠道集不完全重合。TW 有 pi、TT 没有；TT 有 trae/omp/codebuddy/hermes，
+// TW 原来只有 hermes 槽位（本机 ~/.hermes/state.db 不存在 → 长期 empty）。
+// 本节把缺的三个补齐，使 TW 单面板覆盖全渠道。
+//
+// 三个源的数据形态差异很大，各自单独一个 collector 文件：
+//   trae      — SQLCipher 加密的 SQLite，需按页解密才能读（见 patches/trae.js 注释）
+//   omp       — 与 mcode 同构的 jsonl，直接复用读取逻辑
+//   codebuddy — 数据在 CLI 日志的 `qua.end:` 行里，不是 jsonl
+for (const f of ['trae.js', 'omp.js', 'codebuddy.js']) {
+  copyFileSync(join(ROOT, 'patches', f), join(BUILD, 'src/collectors', f));
+}
+log('  ✓ src/collectors/{trae,omp,codebuddy}.js（本仓新增）');
+
+patch('src/config.js', [
+  // trae 的库路径要在 config 里解析（多平台候选），故把路径函数也搬进来
+  [
+    `import { join, normalize, isAbsolute, delimiter } from 'node:path';`,
+    `import { join, normalize, isAbsolute, delimiter } from 'node:path';
+import { traeDbPaths } from './collectors/trae.js';`,
+    'config trae import',
+  ],
+  [
+    `    subscription: false,
+  },
+];`,
+    `    subscription: false,
+  },
+  {
+    tool: 'trae',
+    label: 'Trae',
+    // 库是 SQLCipher 4 加密的 SQLite（204 MB / 解密约 2.3 s），用量埋在
+    // chat_turn.context->'$.token_usage'。解密由 collector 负责，这里只给路径。
+    roots: traeDbPaths(HOME),
+    kind: 'sqlite',
+    collector: 'trae',
+    version: 1,
+    subscription: false,
+  },
+  {
+    tool: 'omp',
+    label: 'OMP',
+    // 与 mcode 同构：每行 message.usage{input,output,cacheRead,cacheWrite,totalTokens}。
+    // 只认 agent/sessions 下的 *.jsonl —— agent/custom-session-files/ 是单文件无后缀，
+    // 不是逐行 JSON，误当会话解析会产出一堆 null。
+    roots: [join(HOME, '.omp', 'agent', 'sessions')],
+    kind: 'jsonl',
+    collector: 'omp',
+    version: 1,
+    subscription: false,
+  },
+  {
+    tool: 'codebuddy',
+    label: 'CodeBuddy',
+    // 真实用量只在 CLI 日志的 \`qua.end:\` 统计行里（projects/*.jsonl 现代版本基本是空文件）
+    roots: [join(HOME, '.codebuddy', 'logs')],
+    kind: 'jsonl',
+    collector: 'codebuddy',
+    version: 1,
+    // 目录下还有 memwatch/*.log 等噪音日志，只认 cli__ 前缀的会话日志
+    match: (name) => name.startsWith('cli__') && name.endsWith('.log'),
+    subscription: false,
+  },
+];`,
+    'SOURCES trae/omp/codebuddy',
+  ],
+]);
+
+patch('src/scanner.js', [
+  [
+    `import { collectMinimaxFile } from './collectors/minimax.js';`,
+    `import { collectMinimaxFile } from './collectors/minimax.js';
+import { collectTraeDb } from './collectors/trae.js';
+import { collectOmpFile } from './collectors/omp.js';
+import { collectCodebuddyLog } from './collectors/codebuddy.js';`,
+    'scanner import 3',
+  ],
+  [
+    `  minimax: async (store, args) => ({ ...(await collectMinimaxFile(store, args)), state: { _v: args.version } }),`,
+    `  minimax: async (store, args) => ({ ...(await collectMinimaxFile(store, args)), state: { _v: args.version } }),
+  // trae 自带 state：库 (size,mtimeMs) 缓存，204MB 解密不能每轮重跑
+  trae: collectTraeDb,
+  omp: async (store, args) => ({ ...(await collectOmpFile(store, args)), state: { _v: args.version } }),
+  codebuddy: async (store, args) => ({ ...(await collectCodebuddyLog(store, args)), state: { _v: args.version } }),`,
+    'COLLECTORS 3',
+  ],
+]);
+
+patch('web/lib/theme.js', [
+  [
+    `  'minimax-code': '#d90429',`,
+    `  'minimax-code': '#d90429',
+  // trae(#0f0fbd) / omp(#893d8f) / codebuddy(#3d8f7e)：三色一起过 CIEDE2000 全集校验
+  // （scripts/validate_palette.mjs，含 protan/deutan 模拟）。加入后 20 色的最差配对与
+  // 加入前 17 色完全相同（normal zcode/cursor 8.88、protan doubao/hermes 1.47、
+  // deutan ccmr/hermes 2.93），即三色未制造新的短板。各自最近邻 ΔE ≥19.1。
+  'trae': '#0f0fbd',
+  'omp': '#893d8f',
+  'codebuddy': '#3d8f7e',`,
+    'TOOL_COLORS 3',
+  ],
+  [
+    `  'minimax-code': 'MiniMax Code',`,
+    `  'minimax-code': 'MiniMax Code',
+  'trae': 'Trae',
+  'omp': 'OMP',
+  'codebuddy': 'CodeBuddy',`,
+    'TOOL_LABEL 3',
+  ],
+]);
+
+// 2.3c 把 patch 过的 web 重新同步进 assets
+//
+// 时序坑：assets 在 [2/7] 就从 BUILD/web 拷好了，而 patch 在 [3/7] 才跑 ——
+// 前端文件（theme.js 等）被 patch 后若不同步回去，SEA 内嵌的仍是 patch 前快照，
+// 表现为「后端采了新渠道、面板上却没有」「品牌色不生效」。
+// 只 patch 后端 JS 时不会暴露这个坑（后端不进 assets），第一次 patch 前端就踩到。
+cpSync(join(BUILD, 'web'), join(ASSETS, 'web'), { recursive: true });
+log('  ✓ assets/web 已同步 patch 后的前端文件');
+
 // 2.4 CLI：版本硬编码 + 顶层 await 收进 async main
-const binPath = join(BUILD, 'bin/tokenwatcher.js');
-let binSrc = readFileSync(binPath, 'utf8');
+const binPath = join(BUILD, 'bin/tokenwatcher.js');let binSrc = readFileSync(binPath, 'utf8');
 const verAnchor = `const VERSION = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')).version;`;
 if (!binSrc.includes(verAnchor)) throw new Error('[patch] 锚点缺失 → bin VERSION');
 binSrc = binSrc.replace(verAnchor, `const VERSION = '${VERSION}';`);
