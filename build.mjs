@@ -448,6 +448,58 @@ patch('web/lib/theme.js', [
   ],
 ]);
 
+// 2.3b3 修 hermes 库路径：Windows 上 state.db 在 %LOCALAPPDATA%\hermes，不在 ~/.hermes
+patch('src/config.js', [
+  [
+    `  push(join(home, 'MiniMax-workspace', '.minimax'));
+  return roots;
+}`,
+    `  push(join(home, 'MiniMax-workspace', '.minimax'));
+  return roots;
+}
+
+/**
+ * Hermes Agent 状态库候选路径。
+ *
+ * 上游（Nous Research）在 **Windows 上把 state.db 放在 %LOCALAPPDATA%\\hermes\\**，
+ * 不是 ~/.hermes/state.db —— 后者通常只剩 mnemosyne/ 等子目录，没有库文件。
+ * 旧版只认 ~/.hermes，导致本机 21MB 的真实用量库一直采不到（TT 同库采到 1742 万 token）。
+ * 顺序：显式 env > 平台原生数据目录 > ~/.hermes（Linux/macOS 与旧版布局）。
+ * 不存在的候选由 enumerate() 的 stat 自然跳过，无需预判。
+ */
+function hermesDbPaths(home, env = process.env) {
+  const out = [];
+  const seen = new Set();
+  const push = (raw) => {
+    if (typeof raw !== 'string' || !raw.trim()) return;
+    const p = normalize(raw.trim().replace(/^~(?=$|[\\/])/, home));
+    if (!isAbsolute(p)) return;
+    const key = process.platform === 'win32' ? p.toLowerCase() : p;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(p);
+  };
+  push(env.TOKENTRACKER_HERMES_DB);
+  if (process.platform === 'win32') {
+    push(join(env.LOCALAPPDATA || join(home, 'AppData', 'Local'), 'hermes', 'state.db'));
+  } else if (process.platform === 'darwin') {
+    push(join(home, 'Library', 'Application Support', 'hermes', 'state.db'));
+  } else {
+    push(join(env.XDG_STATE_HOME || join(home, '.local', 'state'), 'hermes', 'state.db'));
+  }
+  // 旧布局兜底；Windows 上前一条命中后此条多半不存在，stat 会跳过
+  push(join(home, '.hermes', 'state.db'));
+  return out;
+}`,
+    'hermesDbPaths',
+  ],
+  [
+    `    roots: [join(HOME, '.hermes/state.db')],`,
+    `    roots: hermesDbPaths(HOME),`,
+    'hermes roots',
+  ],
+]);
+
 // 2.3c 把 patch 过的 web 重新同步进 assets
 //
 // 时序坑：assets 在 [2/7] 就从 BUILD/web 拷好了，而 patch 在 [3/7] 才跑 ——
